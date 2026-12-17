@@ -1,17 +1,26 @@
 {
   "name": "nestjs-best-practices-skill",
-  "version": "2.3.0",
-  "description": "NestJS skill for Claude Code, Cursor & Windsurf — 24 production-ready rules: project structure, auth, TypeORM, validation, security, testing, performance, multi-tenancy, microservices",
+  "version": "3.0.0",
+  "description": "NestJS best practices skill for AI coding agents (Claude Code, Codex, OpenCode, Pi, Gemini CLI, Copilot, Cursor, Windsurf). Adapts to NestJS 10/11/12 and your stack: TypeORM, Prisma, Drizzle, Mongoose, class-validator, Zod, Standard Schema, Express, Fastify, GraphQL, microservices, CQRS.",
   "main": "SKILL.md",
   "bin": {
     "nestjs-best-practices-skill": "bin/install.js"
+  },
+  "scripts": {
+    "build": "node scripts/build.js",
+    "check": "node scripts/build.js --check",
+    "prepublishOnly": "node scripts/build.js --check"
   },
   "files": [
     "SKILL.md",
     "AGENTS.md",
     "rules/",
+    "templates/",
     "bin/"
   ],
+  "engines": {
+    "node": ">=18"
+  },
   "keywords": [
     "nestjs",
     "nest",
@@ -61,7 +70,28 @@
     "express",
     "fastify",
     "cqrs",
-    "global-exception-filter"
+    "global-exception-filter",
+    "nestjs-12",
+    "nestjs-v12",
+    "codex",
+    "openai-codex",
+    "opencode",
+    "pi-coding-agent",
+    "gemini-cli",
+    "github-copilot",
+    "agent-skills",
+    "agents-md",
+    "skill-md",
+    "drizzle",
+    "mongoose",
+    "zod",
+    "standard-schema",
+    "valibot",
+    "graphql",
+    "websockets",
+    "hexagonal-architecture",
+    "vitest",
+    "jest"
   ],
   "author": "Ahmed Mustafa (https://github.com/Ahmustufa)",
   "license": "MIT",

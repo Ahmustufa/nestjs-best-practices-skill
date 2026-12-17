@@ -25,15 +25,51 @@ const c = {
 const SKILL_NAME = 'nestjs-best-practices';
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const FILES_TO_COPY = ['SKILL.md', 'AGENTS.md'];
-const RULES_DIR = 'rules';
+const DIRS_TO_COPY = ['rules', 'templates'];
+const PROJECT_CONFIG_DIR = '.nestjs-skill';
 
-const IDE_OPTIONS = [
-  { name: 'Claude Code', icon: '◆', path: path.join(os.homedir(), '.claude', 'skills', SKILL_NAME) },
-  { name: 'Cursor', icon: '⬡', path: path.join(os.homedir(), '.cursor', 'skills', SKILL_NAME) },
-  { name: 'Windsurf', icon: '◈', path: path.join(os.homedir(), '.windsurf', 'skills', SKILL_NAME) },
-  { name: 'All supported tools', icon: '★', path: '__ALL__' },
-  { name: 'Custom path', icon: '…', path: null },
+// Skills directories per agent: `global` is relative to ~, `local` to the project root.
+// `.agents/skills` is the cross-agent location read by Codex, OpenCode, Pi, Gemini CLI and Copilot CLI.
+const AGENTS = [
+  { id: 'claude', name: 'Claude Code', icon: '◆', global: '.claude/skills', local: '.claude/skills' },
+  { id: 'agents', name: 'Shared .agents/skills', hint: 'Codex, OpenCode, Pi, Gemini CLI, Copilot CLI', icon: '✦', global: '.agents/skills', local: '.agents/skills' },
+  { id: 'codex', name: 'OpenAI Codex', icon: '◎', global: '.codex/skills', local: '.codex/skills' },
+  { id: 'opencode', name: 'OpenCode', icon: '▣', global: '.config/opencode/skills', local: '.opencode/skills' },
+  { id: 'pi', name: 'Pi', icon: 'π', global: '.pi/agent/skills', local: '.pi/skills' },
+  { id: 'gemini', name: 'Gemini CLI', icon: '✧', global: '.gemini/skills', local: '.gemini/skills' },
+  { id: 'copilot', name: 'GitHub Copilot CLI', icon: '⬢', global: '.copilot/skills', local: '.github/skills' },
+  { id: 'cursor', name: 'Cursor', icon: '⬡', global: '.cursor/skills', local: '.cursor/skills' },
+  { id: 'windsurf', name: 'Windsurf', icon: '◈', global: '.windsurf/skills', local: '.windsurf/skills' },
 ];
+const CUSTOM = { id: 'custom', name: 'Custom path', icon: '…' };
+const skillPath = (base, rel) => path.join(base, rel, SKILL_NAME);
+
+function parseArgs(argv) {
+  const args = { command: 'install', agents: null, scope: null, path: null };
+  for (const arg of argv) {
+    if (arg === 'init' || arg === 'install') args.command = arg;
+    else if (arg === '--global' || arg === '-g') args.scope = 'global';
+    else if (arg === '--local' || arg === '-l') args.scope = 'local';
+    else if (arg.startsWith('--agent=')) args.agents = arg.slice(8).split(',').map((a) => a.trim()).filter(Boolean);
+    else if (arg.startsWith('--path=')) args.path = arg.slice(7);
+    else if (arg === '--help' || arg === '-h') args.command = 'help';
+    else args.command = 'unknown';
+  }
+  return args;
+}
+
+function usage() {
+  console.log(`
+  Usage:
+    npx ${SKILL_NAME}-skill                     Interactive install
+    npx ${SKILL_NAME}-skill --agent=<ids> [--global|--local]
+    npx ${SKILL_NAME}-skill --path=<skills-dir>
+    npx ${SKILL_NAME}-skill init                Scaffold .nestjs-skill/ in this project
+
+  Agent ids: ${AGENTS.map((a) => a.id).join(', ')}, all
+  Example:   npx ${SKILL_NAME}-skill --agent=claude,agents --global
+`);
+}
 
 const SCOPE_OPTIONS = [
   { name: 'Global (available in all projects)', icon: '🌐' },
@@ -57,8 +93,98 @@ function installTo(destDir) {
     const src = path.join(PACKAGE_DIR, file);
     if (fs.existsSync(src)) fs.copyFileSync(src, path.join(destDir, file));
   }
-  const rulesSource = path.join(PACKAGE_DIR, RULES_DIR);
-  if (fs.existsSync(rulesSource)) copyDir(rulesSource, path.join(destDir, RULES_DIR));
+  for (const dir of DIRS_TO_COPY) {
+    const src = path.join(PACKAGE_DIR, dir);
+    if (fs.existsSync(src)) copyDir(src, path.join(destDir, dir));
+  }
+}
+
+// ── Stack detection (mirrors the table in SKILL.md) ───────────
+function detectStack(projectDir) {
+  const pkgPath = path.join(projectDir, 'package.json');
+  if (!fs.existsSync(pkgPath)) return null;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const deps = { ...pkg.dependencies, ...pkg.devDependencies };
+  const has = (...names) => names.some((n) => n in deps);
+  const exists = (...parts) => fs.existsSync(path.join(projectDir, ...parts));
+  const first = (pairs) => (pairs.find(([present]) => present) || [false, ''])[1];
+
+  const transports = [
+    has('@nestjs/platform-express', '@nestjs/platform-fastify') || !has('@nestjs/graphql', '@nestjs/microservices') ? 'rest' : null,
+    has('@nestjs/graphql') ? 'graphql' : null,
+    has('@nestjs/microservices') ? 'microservices' : null,
+    has('@nestjs/websockets') ? 'websockets' : null,
+  ].filter(Boolean);
+
+  const hexagonal = (exists('src', 'domain') && exists('src', 'infrastructure')) || exists('src', 'ports');
+
+  const nestMajor = (deps['@nestjs/core'] || '').match(/(\d+)/);
+  const nest = nestMajor ? nestMajor[1] : '';
+  const schemaLib = has('zod', 'valibot', 'arktype');
+
+  return {
+    nest,
+    orm: first([
+      [has('typeorm', '@nestjs/typeorm'), 'typeorm'],
+      [has('@prisma/client'), 'prisma'],
+      [has('drizzle-orm'), 'drizzle'],
+      [has('mongoose', '@nestjs/mongoose'), 'mongoose'],
+    ]),
+    validation: first([
+      [has('nestjs-zod') && !has('class-validator'), 'zod'],
+      [schemaLib && !has('class-validator') && Number(nest) >= 12, 'standard-schema'],
+      [schemaLib && !has('class-validator'), 'zod'],
+      [has('class-validator') && !has('zod', 'nestjs-zod'), 'class-validator'],
+    ]),
+    platform: has('@nestjs/platform-fastify') ? 'fastify' : 'express',
+    transports: `[${transports.join(', ')}]`,
+    architecture: has('@nestjs/cqrs') ? 'cqrs' : hexagonal ? 'hexagonal' : 'layered',
+    auth: has('passport-jwt') ? 'passport-jwt' : '',
+    testing: first([[has('vitest'), 'vitest'], [has('jest'), 'jest']]),
+  };
+}
+
+// ── `init`: scaffold .nestjs-skill/ in the current project ────
+function init() {
+  const projectDir = process.cwd();
+  const configDir = path.join(projectDir, PROJECT_CONFIG_DIR);
+  const configFile = path.join(configDir, 'config.yml');
+
+  console.log();
+  if (fs.existsSync(configFile)) {
+    console.log(`  ${c.yellow}!${c.reset} ${path.relative(projectDir, configFile)} already exists — leaving it untouched.\n`);
+    return;
+  }
+
+  const stack = detectStack(projectDir);
+  if (!stack) {
+    console.log(`  ${c.yellow}!${c.reset} No package.json found — stack keys left empty for you to fill in.`);
+  }
+  const template = fs.readFileSync(path.join(PACKAGE_DIR, 'templates', 'config.yml'), 'utf8');
+  const config = template.replace(/__([A-Z]+)__/g, (_, key) => (stack ? stack[key.toLowerCase()] : '') || '');
+
+  fs.mkdirSync(path.join(configDir, 'rules'), { recursive: true });
+  fs.writeFileSync(configFile, config);
+  fs.writeFileSync(path.join(configDir, 'rules', '.gitkeep'), '');
+
+  console.log(`  ${c.green}✓${c.reset} Created ${c.bold}${PROJECT_CONFIG_DIR}/config.yml${c.reset}`);
+  if (stack) {
+    for (const [key, value] of Object.entries(stack)) {
+      console.log(`    ${c.dim}${key.padEnd(13)}${c.reset}${value || `${c.yellow}(not detected — auto-detect at runtime)${c.reset}`}`);
+    }
+  }
+  console.log(`  ${c.green}✓${c.reset} Created ${c.bold}${PROJECT_CONFIG_DIR}/rules/${c.reset} ${c.dim}for team rule files${c.reset}`);
+  console.log();
+  console.log(`  ${c.dim}Edit the config to pin your stack, disable rules, or add conventions. Commit it.${c.reset}\n`);
+}
+
+function countMd(rel) {
+  const dir = path.join(PACKAGE_DIR, rel);
+  if (!fs.existsSync(dir)) return 0;
+  return fs.readdirSync(dir, { withFileTypes: true }).reduce(
+    (n, e) => n + (e.isDirectory() ? countMd(path.join(rel, e.name)) : e.name.endsWith('.md') ? 1 : 0),
+    0,
+  );
 }
 
 function hideCursor() { process.stdout.write('\x1b[?25l'); }
@@ -169,6 +295,84 @@ function select(title, options) {
   });
 }
 
+// ── Multi Select (space toggles, enter confirms) ──────────────
+function multiSelect(title, options) {
+  if (!process.stdin.isTTY) {
+    return new Promise((resolve) => {
+      const rl = getRL();
+      console.log(`\n  ${c.bold}${c.cyan}${title}${c.reset}\n`);
+      options.forEach((opt, i) => console.log(`    ${c.cyan}${i + 1})${c.reset} ${opt.icon}  ${opt.name}`));
+      console.log();
+      rl.question(`  ${c.bold}Enter numbers (comma-separated):${c.reset} `, (answer) => {
+        const picked = answer.split(',').map((n) => parseInt(n.trim(), 10) - 1).filter((i) => i >= 0 && i < options.length);
+        if (picked.length === 0) {
+          console.log(`\n  ${c.red}✗${c.reset} Invalid choice. Exiting.\n`);
+          closeRL();
+          process.exit(1);
+        }
+        resolve([...new Set(picked)]);
+      });
+    });
+  }
+
+  return new Promise((resolve) => {
+    let cursor = 0;
+    const chosen = new Set();
+    const { stdin, stdout } = process;
+
+    function render() {
+      const lines = [`  ${c.bold}${c.cyan}${title}${c.reset}\n`];
+      options.forEach((opt, i) => {
+        const box = chosen.has(i) ? `${c.green}◉${c.reset}` : '○';
+        const hint = opt.hint ? ` ${c.dim}(${opt.hint})${c.reset}` : '';
+        const label = `${box} ${opt.icon}  ${opt.name}`;
+        lines.push(i === cursor ? `  ${c.cyan}❯${c.reset} ${c.bold}${label}${c.reset}${hint}` : `    ${label}${hint}`);
+      });
+      lines.push(`\n  ${c.dim}↑/↓ navigate  space toggle  a all  ⏎ confirm${c.reset}`);
+      return lines;
+    }
+
+    hideCursor();
+    let rendered = render();
+    stdout.write(rendered.join('\n') + '\n');
+    stdin.setRawMode(true);
+    stdin.resume();
+    stdin.setEncoding('utf8');
+
+    function onKey(key) {
+      if (key === '\u0003') {
+        showCursor();
+        stdin.setRawMode(false);
+        process.exit(0);
+      }
+      if (key === '\x1b[A' || key === 'k') cursor = (cursor - 1 + options.length) % options.length;
+      if (key === '\x1b[B' || key === 'j') cursor = (cursor + 1) % options.length;
+      if (key === ' ') chosen.has(cursor) ? chosen.delete(cursor) : chosen.add(cursor);
+      if (key === 'a') {
+        if (chosen.size === options.length) chosen.clear();
+        else options.forEach((_, i) => chosen.add(i));
+      }
+      if ((key === '\r' || key === '\n') && chosen.size === 0) chosen.add(cursor);
+      if (key === '\r' || key === '\n') {
+        showCursor();
+        stdin.setRawMode(false);
+        stdin.removeListener('data', onKey);
+        stdin.pause();
+        clearLines(rendered.length);
+        const names = [...chosen].map((i) => options[i].name).join(', ');
+        stdout.write(`  ${c.bold}${c.cyan}${title}${c.reset} ${c.green}${names}${c.reset}\n\n`);
+        resolve([...chosen].sort((a, b) => a - b));
+        return;
+      }
+      clearLines(rendered.length);
+      rendered = render();
+      stdout.write(rendered.join('\n') + '\n');
+    }
+
+    stdin.on('data', onKey);
+  });
+}
+
 // ── Text Input ─────────────────────────────────────────────────
 function textInput(prompt) {
   return new Promise((resolve) => {
@@ -213,52 +417,62 @@ function banner() {
   console.log();
   console.log(`  ${c.cyan}${c.bold}╔═══════════════════════════════════════════════════╗${c.reset}`);
   console.log(`  ${c.cyan}${c.bold}║${c.reset}  ${c.magenta}${c.bold}⚡ NestJS Best Practices${c.reset}  ${c.dim}Skill Installer${c.reset}      ${c.cyan}${c.bold}║${c.reset}`);
-  console.log(`  ${c.cyan}${c.bold}║${c.reset}  ${c.dim}24 production-ready rules for your AI editor${c.reset}    ${c.cyan}${c.bold}║${c.reset}`);
+  const tagline = 'Version- & stack-aware rules for AI agents';
+  console.log(`  ${c.cyan}${c.bold}║${c.reset}  ${c.dim}${tagline.padEnd(49)}${c.reset}${c.cyan}${c.bold}║${c.reset}`);
   console.log(`  ${c.cyan}${c.bold}╚═══════════════════════════════════════════════════╝${c.reset}`);
   console.log();
 }
 
 // ── Main ───────────────────────────────────────────────────────
 async function main() {
-  banner();
-
-  // Step 1: Select IDE
-  const ideIndex = await select('Select your AI code editor:', IDE_OPTIONS);
-  const ide = IDE_OPTIONS[ideIndex];
-
-  // Step 2: Handle custom path
-  let targetPaths = [];
-  let targetNames = [];
-
-  if (ide.path === '__ALL__') {
-    for (const opt of IDE_OPTIONS) {
-      if (opt.path && opt.path !== '__ALL__') {
-        targetPaths.push(opt.path);
-        targetNames.push(opt.name);
-      }
-    }
-  } else if (ide.path === null) {
-    const customPath = await textInput('Enter the full path to your skills directory:');
-    if (!customPath) {
-      console.log(`\n  ${c.red}✗${c.reset} No path provided. Exiting.\n`);
-      process.exit(1);
-    }
-    targetPaths.push(path.join(customPath, SKILL_NAME));
-    targetNames.push('Custom');
-  } else {
-    targetPaths.push(ide.path);
-    targetNames.push(ide.name);
+  const args = parseArgs(process.argv.slice(2));
+  if (args.command === 'init') return init();
+  if (args.command === 'help' || args.command === 'unknown') {
+    usage();
+    process.exit(args.command === 'help' ? 0 : 1);
   }
 
-  // Step 3: Local or Global (only for single IDE, not "All" or "Custom")
-  if (ide.path !== '__ALL__' && ide.path !== null) {
-    const scopeIndex = await select('Install scope:', SCOPE_OPTIONS);
-    if (scopeIndex === 1) {
-      // Local: install to current project directory
-      const localDir = path.join(process.cwd(), '.ai', 'skills', SKILL_NAME);
-      targetPaths = [localDir];
-      targetNames = [`${ide.name} (local)`];
+  banner();
+
+  // Step 1: Pick agents (flags skip the prompts)
+  let agents;
+  let customPath = args.path;
+  if (args.agents) {
+    agents = args.agents.includes('all') ? AGENTS : args.agents.map((id) => AGENTS.find((a) => a.id === id));
+    const unknown = args.agents.filter((id) => id !== 'all' && !AGENTS.some((a) => a.id === id));
+    if (unknown.length) {
+      console.log(`  ${c.red}✗${c.reset} Unknown agent id(s): ${unknown.join(', ')}`);
+      usage();
+      process.exit(1);
     }
+  } else if (!customPath) {
+    const options = [...AGENTS, CUSTOM];
+    const picked = await multiSelect('Select your AI coding agents:', options);
+    agents = picked.filter((i) => i < AGENTS.length).map((i) => AGENTS[i]);
+    if (picked.includes(AGENTS.length)) {
+      customPath = await textInput('Enter the full path to your skills directory:');
+      if (!customPath) {
+        console.log(`\n  ${c.red}✗${c.reset} No path provided. Exiting.\n`);
+        process.exit(1);
+      }
+    }
+  } else {
+    agents = [];
+  }
+
+  // Step 2: Global or local
+  let scope = args.scope;
+  if (!scope && agents.length) {
+    const scopeIndex = await select('Install scope:', SCOPE_OPTIONS);
+    scope = scopeIndex === 1 ? 'local' : 'global';
+  }
+  const base = scope === 'local' ? process.cwd() : os.homedir();
+
+  const targetPaths = agents.map((a) => skillPath(base, scope === 'local' ? a.local : a.global));
+  const targetNames = agents.map((a) => (scope === 'local' ? `${a.name} (local)` : a.name));
+  if (customPath) {
+    targetPaths.push(path.join(path.resolve(customPath), SKILL_NAME));
+    targetNames.push('Custom');
   }
 
   console.log();
@@ -283,13 +497,14 @@ async function main() {
   if (successCount > 0) {
     console.log(`  ${c.green}${c.bold}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${c.reset}`);
     console.log(`  ${c.green}${c.bold}✓ Installation complete!${c.reset}`);
-    console.log(`  ${c.dim}Restart your editor to activate the skill.${c.reset}`);
+    console.log(`  ${c.dim}Restart your agent or editor to activate the skill.${c.reset}`);
     console.log(`  ${c.green}${c.bold}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${c.reset}`);
     console.log();
     console.log(`  ${c.dim}What's included:${c.reset}`);
-    console.log(`  ${c.cyan}24${c.reset} best practice categories`);
-    console.log(`  ${c.cyan}24${c.reset} individual rule files with code examples`);
-    console.log(`  ${c.cyan} 1${c.reset} compiled AGENTS.md reference`);
+    console.log(`  ${c.cyan}${countMd('rules/core')}${c.reset} core rule files ${c.dim}(every project)${c.reset}`);
+    console.log(`  ${c.cyan}${countMd('rules/stacks')}${c.reset} stack rule files ${c.dim}(loaded only for the stacks you use)${c.reset}`);
+    console.log();
+    console.log(`  ${c.dim}Customize per project:${c.reset} ${c.cyan}npx ${SKILL_NAME}-skill init${c.reset}`);
     console.log();
     console.log(`  ${c.dim}GitHub: ${c.cyan}https://github.com/Ahmustufa/nestjs-best-practices-skill${c.reset}`);
   } else {

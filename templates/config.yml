@@ -1,0 +1,44 @@
+# .nestjs-skill/config.yml — project-level customization for the nestjs-best-practices skill.
+# Commit this file so every teammate's AI assistant follows the same rules.
+# Rule IDs are listed in the skill's rule files (e.g. `controllers/thin`, `prisma/single-client`).
+
+# Pin the NestJS version and stack. Leave a value empty to let the agent auto-detect it from package.json.
+stack:
+  # NestJS major: 10 | 11 | 12
+  nest: __NEST__
+  # typeorm | prisma | drizzle | mongoose | none | <other>
+  orm: __ORM__
+  # class-validator | zod (nestjs-zod) | standard-schema (NestJS 12+ built-in) | <other>
+  validation: __VALIDATION__
+  # express | fastify
+  platform: __PLATFORM__
+  # any of: rest, graphql, microservices, websockets
+  transports: __TRANSPORTS__
+  # layered | cqrs | hexagonal
+  architecture: __ARCHITECTURE__
+  # passport-jwt | <other> | none
+  auth: __AUTH__
+  # jest | vitest
+  testing: __TESTING__
+
+rules:
+  # Turn rules off entirely.
+  disable: []
+  #  - code-style/barrel-files
+  #  - controllers/versioning
+
+  # Change a rule's tier: MUST | SHOULD | CONSIDER.
+  tiers: {}
+  #  testing/coverage-threshold: MUST
+  #  interceptors/envelope: SHOULD
+
+# Team rule files, relative to .nestjs-skill/. Same format as the skill's own rule files
+# (see templates/rule.md in the skill). Team rules are loaded alongside the core rules.
+include:
+  - rules/*.md
+
+# Free-form conventions the agent should follow. Keep these short and concrete.
+conventions: []
+#  - Feature modules live in src/modules/<feature>/
+#  - All responses use the ApiResponse<T> wrapper from src/common/api-response.ts
+#  - Money is stored as integer cents
